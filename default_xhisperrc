@@ -2,10 +2,6 @@
 # Copy to ~/.config/xhisper/xhisperrc and customize
 # When in doubt, check by running 'xhisper --log'
 
-# Transcription Settings:
-long-recording-threshold : 1000
-transcription-prompt     : ""
-
 # Paste Timing (seconds):
 non-ascii-initial-delay : 0.15 # Increase this if first character comes out wrong.
 non-ascii-default-delay : 0.025

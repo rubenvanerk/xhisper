@@ -6,6 +6,8 @@
 
 Dictation at cursor for Linux.
 
+> **Note:** This is a fork of [imaginalnika/xhisper](https://github.com/imaginalnika/xhisper) with Voxtral (Mistral AI) transcription support. The Voxtral integration was vibe-coded with AI assistance. Use at your own risk — no responsibility is accepted for any issues arising from use of this fork. See [LICENSE](LICENSE).
+
 ## Installation
 
 ### Dependencies
@@ -56,14 +58,14 @@ groups
 
 You should see `input` in the output.
 
-2. **Get a Groq API key** from [console.groq.com](https://console.groq.com) (free tier available) and add to `~/.env`:
+2. **Get a Mistral API key** from [console.mistral.ai](https://console.mistral.ai) and add to `~/.env`:
 ```sh
-GROQ_API_KEY=<your_API_key>
+MISTRAL_API_KEY=<your_API_key>
 ```
 
 3. Clone the repository and install:
 ```sh
-git clone --depth 1 https://github.com/imaginalnika/xhisper.git
+git clone --depth 1 https://github.com/rubenvanerk/xhisper.git
 cd xhisper && make
 sudo make install
 ```

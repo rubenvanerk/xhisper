@@ -2,11 +2,9 @@
 
 # xhisper v1.0
 # Dictate anywhere in Linux. Transcription at your cursor.
-# - Transcription via Groq Whisper
+# - Transcription via Mistral Voxtral
 
 # Configuration (see default_xhisperrc or ~/.config/xhisper/xhisperrc):
-# - long-recording-threshold : threshold for using large vs turbo model (seconds)
-# - transcription-prompt : context words for better Whisper accuracy
 # - silence-threshold : max volume in dB to consider silent (e.g., -50)
 # - silence-percentage : percentage of recording that must be silent (e.g., 95)
 # - non-ascii-initial-delay : sleep after first non-ASCII paste (seconds)
@@ -66,8 +64,6 @@ LOGFILE="/tmp/xhisper.log"
 PROCESS_PATTERN="pw-record.*$RECORDING"
 
 # Default configuration
-long_recording_threshold=1000
-transcription_prompt=""
 silence_threshold=-50
 silence_percentage=95
 non_ascii_initial_delay=0.1
@@ -86,8 +82,6 @@ if [ -f "$CONFIG_FILE" ]; then
     value=$(echo "$value" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^"//;s/"$//')
 
     case "$key" in
-      long-recording-threshold) long_recording_threshold="$value" ;;
-      transcription-prompt) transcription_prompt="$value" ;;
       silence-threshold) silence_threshold="$value" ;;
       silence-percentage) silence_percentage="$value" ;;
       non-ascii-initial-delay) non_ascii_initial_delay="$value" ;;
@@ -205,17 +199,12 @@ transcribe() {
   local recording="$1"
   local logging_start=$(date +%s%N)
 
-  # Use large model for longer recordings, turbo for short ones
-  local is_long_recording=$(echo "$(get_duration "$recording") > $long_recording_threshold" | bc -l)
-  local model=$([[ $is_long_recording -eq 1 ]] && echo "whisper-large-v3" || echo "whisper-large-v3-turbo")
-
-  local transcription=$(curl -s -X POST "https://api.groq.com/openai/v1/audio/transcriptions" \
-    -H "Authorization: Bearer $GROQ_API_KEY" \
+  local transcription=$(curl -s -X POST "https://api.mistral.ai/v1/audio/transcriptions" \
+    -H "Authorization: Bearer $MISTRAL_API_KEY" \
     -H "Content-Type: multipart/form-data" \
     -F "file=@$recording" \
-    -F "model=$model" \
-    -F "prompt=$transcription_prompt" \
-    | jq -r '.text' | sed 's/^ //') # Transcription always returns a leading space, so remove it via sed
+    -F "model=voxtral-mini-latest" \
+    | jq -r '.text' | sed 's/^ //')
 
   logging_end_and_write_to_logfile "Transcription" "$transcription" "$logging_start"
 
