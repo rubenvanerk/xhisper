@@ -182,6 +182,21 @@ delete_n_chars() {
   done
 }
 
+STATUS_TEXT=""
+MSG_RECORDING="(recording...)"
+
+show_status() {
+  STATUS_TEXT="$1"
+  paste "$STATUS_TEXT"
+}
+
+clear_status() {
+  if [ -n "$STATUS_TEXT" ]; then
+    delete_n_chars ${#STATUS_TEXT}
+    STATUS_TEXT=""
+  fi
+}
+
 get_duration() {
   local recording="$1"
   ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$recording" 2>/dev/null || echo "0"
@@ -243,25 +258,26 @@ transcribe() {
 # Find recording process, if so then kill
 if pgrep -f "$PROCESS_PATTERN" > /dev/null; then
   pkill -f "$PROCESS_PATTERN"; sleep 0.2 # Buffer for flush
-  delete_n_chars 14 # "(recording...)"
+  STATUS_TEXT="$MSG_RECORDING"
+  clear_status
 
   # Check if recording is silent
   if is_silent "$RECORDING"; then
-    paste "(no sound detected)"
+    show_status "(no sound detected)"
     sleep 0.6
-    delete_n_chars 19 # "(no sound detected)"
+    clear_status
     rm -f "$RECORDING"
     exit 0
   fi
 
-  paste "(transcribing...)"
+  show_status "(transcribing...)"
   TRANSCRIPTION=$(transcribe "$RECORDING")
-  delete_n_chars 17 # "(transcribing...)"
+  clear_status
 
   if [ -z "$TRANSCRIPTION" ]; then
-    paste "(transcription failed)"
+    show_status "(transcription failed)"
     sleep 1
-    delete_n_chars 23 # "(transcription failed)"
+    clear_status
   else
     paste "$TRANSCRIPTION"
   fi
@@ -270,6 +286,6 @@ if pgrep -f "$PROCESS_PATTERN" > /dev/null; then
 else
   # No recording running, so start
   sleep 0.2
-  paste "(recording...)"
+  show_status "$MSG_RECORDING"
   pw-record --channels=1 --rate=16000 "$RECORDING"
 fi
