@@ -155,23 +155,34 @@ press_wrap_key() {
 paste() {
   local text="$1"
   press_wrap_key
-  # Type character by character
-  # Use xhispertool type for ASCII (32-126), clipboard+paste for Unicode
-  for ((i=0; i<${#text}; i++)); do
-    local char="${text:$i:1}"
-    local ascii=$(printf '%d' "'$char")
 
-    if [[ $ascii -ge 32 && $ascii -le 126 ]]; then
-      # ASCII printable character - use direct key typing (faster)
-      "$XHISPERTOOL" type "$char"
-    else
-      # Unicode or special character - use clipboard
-      echo -n "$char" | $CLIP_COPY
-      "$XHISPERTOOL" paste
-      # On first character (more error-prone), sleep longer
-      [ "$i" -eq 0 ] && sleep "$non_ascii_initial_delay" || sleep "$non_ascii_default_delay"
+  # Fast path: all ASCII printable — single IPC call
+  if [[ "$text" =~ ^[\ -~]*$ ]]; then
+    "$XHISPERTOOL" string "$text"
+  else
+    # Mixed content: batch ASCII runs, clipboard for Unicode
+    local ascii_run=""
+    for ((i=0; i<${#text}; i++)); do
+      local char="${text:$i:1}"
+      local ascii=$(printf '%d' "'$char")
+
+      if [[ $ascii -ge 32 && $ascii -le 126 ]]; then
+        ascii_run+="$char"
+      else
+        if [ -n "$ascii_run" ]; then
+          "$XHISPERTOOL" string "$ascii_run"
+          ascii_run=""
+        fi
+        echo -n "$char" | $CLIP_COPY
+        "$XHISPERTOOL" paste
+        [ "$i" -eq 0 ] && sleep "$non_ascii_initial_delay" || sleep "$non_ascii_default_delay"
+      fi
+    done
+    if [ -n "$ascii_run" ]; then
+      "$XHISPERTOOL" string "$ascii_run"
     fi
-  done
+  fi
+
   press_wrap_key
 }
 

@@ -24,6 +24,7 @@
 #define KEY_LEFTMETA 125
 #define KEY_V 47
 #define FLAG_UPPERCASE 0x80000000
+#define MAX_MSG 4096
 
 // Function prototypes
 void cleanup(void);
@@ -314,12 +315,15 @@ int run_daemon() {
 
     printf("xhispertoold: listening on @xhisper_socket\n");
 
-    char buf[2];
+    char buf[MAX_MSG];
     while (1) {
         ssize_t n = recv(fd_socket, buf, sizeof(buf), 0);
         if (n >= 1) {
             char cmd = buf[0];
-            if (cmd == 'p') {
+            if (cmd == 's' && n > 1) {
+                for (ssize_t i = 1; i < n; i++)
+                    type_char((unsigned char)buf[i]);
+            } else if (cmd == 'p') {
                 do_paste();
             } else if (cmd == 't' && n == 2) {
                 type_char((unsigned char)buf[1]);
@@ -352,6 +356,7 @@ void show_usage() {
         "Usage:\n"
         "  xhispertool paste            - Paste from clipboard (Ctrl+V)\n"
         "  xhispertool type <char>      - Type a single ASCII character\n"
+        "  xhispertool string <text>    - Type a string of ASCII characters\n"
         "  xhispertool backspace        - Press backspace\n"
         "\n"
         "Input switching keys:\n"
@@ -404,10 +409,26 @@ int run_client(int argc, char *argv[]) {
         return 2;
     }
 
-    char buf[2];
+    char buf[MAX_MSG];
     ssize_t len = 0;
 
-    if (strcmp(argv[1], "paste") == 0) {
+    if (strcmp(argv[1], "string") == 0) {
+        if (argc != 3 || strlen(argv[2]) == 0) {
+            fprintf(stderr, "Error: 'string' requires a non-empty string argument\n");
+            show_usage();
+            close(fd);
+            return 1;
+        }
+        size_t slen = strlen(argv[2]);
+        if (slen > MAX_MSG - 1) {
+            fprintf(stderr, "Error: string too long (max %d chars)\n", MAX_MSG - 1);
+            close(fd);
+            return 1;
+        }
+        buf[0] = 's';
+        memcpy(buf + 1, argv[2], slen);
+        len = 1 + slen;
+    } else if (strcmp(argv[1], "paste") == 0) {
         buf[0] = 'p';
         len = 1;
     } else if (strcmp(argv[1], "backspace") == 0) {
