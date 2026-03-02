@@ -27,10 +27,11 @@ for arg in "$@"; do
       LOCAL_MODE=1
       ;;
     --log)
-      if [ -f "/tmp/xhisper.log" ]; then
-        cat /tmp/xhisper.log
+      _logfile="${XDG_STATE_HOME:-$HOME/.local/state}/xhisper/xhisper.log"
+      if [ -f "$_logfile" ]; then
+        cat "$_logfile"
       else
-        echo "No log file found at /tmp/xhisper.log" >&2
+        echo "No log file found at $_logfile" >&2
       fi
       exit 0
       ;;
@@ -59,8 +60,12 @@ else
   XHISPERTOOLD="xhispertoold"
 fi
 
-RECORDING="/tmp/xhisper.wav"
-LOGFILE="/tmp/xhisper.log"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/xhisper"
+mkdir -p "$STATE_DIR"
+
+RECORDING="$RUNTIME_DIR/xhisper.wav"
+LOGFILE="$STATE_DIR/xhisper.log"
 PROCESS_PATTERN="pw-record.*$RECORDING"
 
 # Default configuration
@@ -92,13 +97,13 @@ fi
 
 # Auto-start daemon if not running
 if ! pgrep -x xhispertoold > /dev/null; then
-    "$XHISPERTOOLD" 2>> /tmp/xhispertoold.log &
+    "$XHISPERTOOLD" 2>> "$STATE_DIR/xhispertoold.log" &
     sleep 1  # Give daemon time to start
 
     # Verify daemon started successfully
     if ! pgrep -x xhispertoold > /dev/null; then
         echo "Error: Failed to start xhispertoold daemon" >&2
-        echo "Check /tmp/xhispertoold.log for details" >&2
+        echo "Check $STATE_DIR/xhispertoold.log for details" >&2
         exit 1
     fi
 fi
