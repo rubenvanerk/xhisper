@@ -146,7 +146,9 @@ void emit(int type, int code, int val) {
         .code = code,
         .value = val
     };
-    write(fd_uinput, &ie, sizeof(ie));
+    if (write(fd_uinput, &ie, sizeof(ie)) != sizeof(ie)) {
+        perror("uinput write failed");
+    }
 }
 
 void do_paste() {
@@ -214,7 +216,10 @@ int setup_uinput() {
         return -1;
     }
 
-    ioctl(fd_uinput, UI_SET_EVBIT, EV_KEY);
+    if (ioctl(fd_uinput, UI_SET_EVBIT, EV_KEY) < 0) {
+        perror("failed to set EV_KEY capability");
+        return -1;
+    }
 
     // Register letters
     for (int i = KEY_Q; i <= KEY_P; i++) ioctl(fd_uinput, UI_SET_KEYBIT, i);
