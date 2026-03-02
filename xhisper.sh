@@ -108,6 +108,13 @@ if [ -f "$CONFIG_FILE" ]; then
   done
 fi
 
+# Restart daemon if binary was replaced (e.g., after recompilation)
+_pid=$(pgrep -x xhispertoold)
+if [ -n "$_pid" ] && readlink /proc/$_pid/exe 2>/dev/null | grep -q '(deleted)'; then
+    kill "$_pid" 2>/dev/null
+    sleep 0.5
+fi
+
 # Auto-start daemon if not running
 if ! pgrep -x xhispertoold > /dev/null; then
     "$XHISPERTOOLD" 2>> "$STATE_DIR/xhispertoold.log" &
