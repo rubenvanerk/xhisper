@@ -129,6 +129,10 @@ else
     exit 1
 fi
 
+# Save clipboard content to restore after transcription
+SAVED_CLIPBOARD=$($CLIP_PASTE 2>/dev/null || true)
+trap 'echo -n "$SAVED_CLIPBOARD" | $CLIP_COPY 2>/dev/null' EXIT
+
 press_wrap_key() {
   if [ -n "$WRAP_KEY" ]; then
     "$XHISPERTOOL" "$WRAP_KEY"
