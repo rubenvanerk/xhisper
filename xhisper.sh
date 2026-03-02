@@ -199,14 +199,19 @@ transcribe() {
   local recording="$1"
   local logging_start=$(date +%s%N)
 
-  local transcription=$(curl -s -X POST "https://api.mistral.ai/v1/audio/transcriptions" \
+  local raw_response=$(curl -s -X POST "https://api.mistral.ai/v1/audio/transcriptions" \
     -H "Authorization: Bearer $MISTRAL_API_KEY" \
     -H "Content-Type: multipart/form-data" \
     -F "file=@$recording" \
-    -F "model=voxtral-mini-latest" \
-    | jq -r '.text' | sed 's/^ //')
+    -F "model=voxtral-mini-latest")
+
+  local transcription=$(echo "$raw_response" | jq -r '.text // empty' | sed 's/^ //')
 
   logging_end_and_write_to_logfile "Transcription" "$transcription" "$logging_start"
+
+  if [ -z "$transcription" ]; then
+    echo "Raw API response: $raw_response" >> "$LOGFILE"
+  fi
 
   echo "$transcription"
 }
@@ -231,7 +236,13 @@ if pgrep -f "$PROCESS_PATTERN" > /dev/null; then
   TRANSCRIPTION=$(transcribe "$RECORDING")
   delete_n_chars 17 # "(transcribing...)"
 
-  paste "$TRANSCRIPTION"
+  if [ -z "$TRANSCRIPTION" ]; then
+    paste "(transcription failed)"
+    sleep 1
+    delete_n_chars 23 # "(transcription failed)"
+  else
+    paste "$TRANSCRIPTION"
+  fi
 
   rm -f "$RECORDING"
 else
