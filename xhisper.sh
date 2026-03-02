@@ -93,6 +93,19 @@ if [ -f "$CONFIG_FILE" ]; then
       non-ascii-default-delay) non_ascii_default_delay="$value" ;;
     esac
   done < "$CONFIG_FILE"
+
+  # Validate numeric config values
+  for _var in silence_threshold silence_percentage non_ascii_initial_delay non_ascii_default_delay; do
+    if ! [[ "${!_var}" =~ ^-?[0-9]*\.?[0-9]+$ ]]; then
+      echo "Warning: Invalid $_var in config, using default" >&2
+      case "$_var" in
+        silence_threshold) silence_threshold=-50 ;;
+        silence_percentage) silence_percentage=95 ;;
+        non_ascii_initial_delay) non_ascii_initial_delay=0.1 ;;
+        non_ascii_default_delay) non_ascii_default_delay=0.025 ;;
+      esac
+    fi
+  done
 fi
 
 # Auto-start daemon if not running
