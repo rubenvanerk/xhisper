@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <libgen.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <linux/uinput.h>
 #define KEY_LEFTCTRL 29
@@ -118,6 +119,13 @@ static const int32_t ascii2keycode_map[128] = {
 
 static int fd_uinput = -1;
 static int fd_socket = -1;
+static char socket_path[108];
+
+static void get_socket_path() {
+    const char *dir = getenv("XDG_RUNTIME_DIR");
+    if (!dir) dir = "/tmp";
+    snprintf(socket_path, sizeof(socket_path), "%s/xhisper.sock", dir);
+}
 
 void cleanup() {
     if (fd_uinput >= 0) {
@@ -126,6 +134,9 @@ void cleanup() {
     }
     if (fd_socket >= 0) {
         close(fd_socket);
+    }
+    if (socket_path[0]) {
+        unlink(socket_path);
     }
 }
 
@@ -259,26 +270,27 @@ int setup_uinput() {
 }
 
 int setup_socket() {
+    get_socket_path();
+
     fd_socket = socket(AF_UNIX, SOCK_DGRAM, 0);
     if (fd_socket < 0) {
         perror("failed to create socket");
         return -1;
     }
 
-    // Use abstract namespace socket (Linux-specific)
-    // First byte is null, no filesystem entry, kernel manages lifecycle
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
-    addr.sun_path[0] = '\0';
-    strncpy(addr.sun_path + 1, "xhisper_socket", sizeof(addr.sun_path) - 2);
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", socket_path);
+
+    // Remove stale socket from a previous crash
+    unlink(socket_path);
 
     if (bind(fd_socket, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
-        if (errno == EADDRINUSE) {
-            fprintf(stderr, "xhispertoold is already running\n");
-        } else {
-            perror("failed to bind socket");
-        }
+        perror("failed to bind socket");
         return -1;
     }
+
+    // Restrict socket to owner only
+    chmod(socket_path, 0600);
 
     return 0;
 }
@@ -357,16 +369,16 @@ int run_client(int argc, char *argv[]) {
         return 1;
     }
 
+    get_socket_path();
+
     int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
     if (fd < 0) {
         perror("failed to create socket");
         return 1;
     }
 
-    // Use abstract namespace socket (same as daemon)
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
-    addr.sun_path[0] = '\0';
-    strncpy(addr.sun_path + 1, "xhisper_socket", sizeof(addr.sun_path) - 2);
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", socket_path);
 
     if (connect(fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
         int err = errno;
