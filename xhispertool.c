@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <libgen.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <linux/uinput.h>
 #define KEY_LEFTCTRL 29
@@ -23,6 +24,7 @@
 #define KEY_LEFTMETA 125
 #define KEY_V 47
 #define FLAG_UPPERCASE 0x80000000
+#define MAX_MSG 4096
 
 // Function prototypes
 void cleanup(void);
@@ -118,6 +120,13 @@ static const int32_t ascii2keycode_map[128] = {
 
 static int fd_uinput = -1;
 static int fd_socket = -1;
+static char socket_path[108];
+
+static void get_socket_path() {
+    const char *dir = getenv("XDG_RUNTIME_DIR");
+    if (!dir) dir = "/tmp";
+    snprintf(socket_path, sizeof(socket_path), "%s/xhisper.sock", dir);
+}
 
 void cleanup() {
     if (fd_uinput >= 0) {
@@ -127,6 +136,9 @@ void cleanup() {
     if (fd_socket >= 0) {
         close(fd_socket);
     }
+    if (socket_path[0]) {
+        unlink(socket_path);
+    }
 }
 
 void emit(int type, int code, int val) {
@@ -135,7 +147,9 @@ void emit(int type, int code, int val) {
         .code = code,
         .value = val
     };
-    write(fd_uinput, &ie, sizeof(ie));
+    if (write(fd_uinput, &ie, sizeof(ie)) != sizeof(ie)) {
+        perror("uinput write failed");
+    }
 }
 
 void do_paste() {
@@ -203,7 +217,10 @@ int setup_uinput() {
         return -1;
     }
 
-    ioctl(fd_uinput, UI_SET_EVBIT, EV_KEY);
+    if (ioctl(fd_uinput, UI_SET_EVBIT, EV_KEY) < 0) {
+        perror("failed to set EV_KEY capability");
+        return -1;
+    }
 
     // Register letters
     for (int i = KEY_Q; i <= KEY_P; i++) ioctl(fd_uinput, UI_SET_KEYBIT, i);
@@ -259,26 +276,27 @@ int setup_uinput() {
 }
 
 int setup_socket() {
+    get_socket_path();
+
     fd_socket = socket(AF_UNIX, SOCK_DGRAM, 0);
     if (fd_socket < 0) {
         perror("failed to create socket");
         return -1;
     }
 
-    // Use abstract namespace socket (Linux-specific)
-    // First byte is null, no filesystem entry, kernel manages lifecycle
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
-    addr.sun_path[0] = '\0';
-    strncpy(addr.sun_path + 1, "xhisper_socket", sizeof(addr.sun_path) - 2);
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", socket_path);
+
+    // Remove stale socket from a previous crash
+    unlink(socket_path);
 
     if (bind(fd_socket, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
-        if (errno == EADDRINUSE) {
-            fprintf(stderr, "xhispertoold is already running\n");
-        } else {
-            perror("failed to bind socket");
-        }
+        perror("failed to bind socket");
         return -1;
     }
+
+    // Restrict socket to owner only
+    chmod(socket_path, 0600);
 
     return 0;
 }
@@ -297,12 +315,15 @@ int run_daemon() {
 
     printf("xhispertoold: listening on @xhisper_socket\n");
 
-    char buf[2];
+    char buf[MAX_MSG];
     while (1) {
         ssize_t n = recv(fd_socket, buf, sizeof(buf), 0);
         if (n >= 1) {
             char cmd = buf[0];
-            if (cmd == 'p') {
+            if (cmd == 's' && n > 1) {
+                for (ssize_t i = 1; i < n; i++)
+                    type_char((unsigned char)buf[i]);
+            } else if (cmd == 'p') {
                 do_paste();
             } else if (cmd == 't' && n == 2) {
                 type_char((unsigned char)buf[1]);
@@ -335,6 +356,7 @@ void show_usage() {
         "Usage:\n"
         "  xhispertool paste            - Paste from clipboard (Ctrl+V)\n"
         "  xhispertool type <char>      - Type a single ASCII character\n"
+        "  xhispertool string <text>    - Type a string of ASCII characters\n"
         "  xhispertool backspace        - Press backspace\n"
         "\n"
         "Input switching keys:\n"
@@ -357,16 +379,16 @@ int run_client(int argc, char *argv[]) {
         return 1;
     }
 
+    get_socket_path();
+
     int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
     if (fd < 0) {
         perror("failed to create socket");
         return 1;
     }
 
-    // Use abstract namespace socket (same as daemon)
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
-    addr.sun_path[0] = '\0';
-    strncpy(addr.sun_path + 1, "xhisper_socket", sizeof(addr.sun_path) - 2);
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", socket_path);
 
     if (connect(fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
         int err = errno;
@@ -387,10 +409,26 @@ int run_client(int argc, char *argv[]) {
         return 2;
     }
 
-    char buf[2];
+    char buf[MAX_MSG];
     ssize_t len = 0;
 
-    if (strcmp(argv[1], "paste") == 0) {
+    if (strcmp(argv[1], "string") == 0) {
+        if (argc != 3 || strlen(argv[2]) == 0) {
+            fprintf(stderr, "Error: 'string' requires a non-empty string argument\n");
+            show_usage();
+            close(fd);
+            return 1;
+        }
+        size_t slen = strlen(argv[2]);
+        if (slen > MAX_MSG - 1) {
+            fprintf(stderr, "Error: string too long (max %d chars)\n", MAX_MSG - 1);
+            close(fd);
+            return 1;
+        }
+        buf[0] = 's';
+        memcpy(buf + 1, argv[2], slen);
+        len = 1 + slen;
+    } else if (strcmp(argv[1], "paste") == 0) {
         buf[0] = 'p';
         len = 1;
     } else if (strcmp(argv[1], "backspace") == 0) {

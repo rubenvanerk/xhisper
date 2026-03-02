@@ -27,10 +27,11 @@ for arg in "$@"; do
       LOCAL_MODE=1
       ;;
     --log)
-      if [ -f "/tmp/xhisper.log" ]; then
-        cat /tmp/xhisper.log
+      _logfile="${XDG_STATE_HOME:-$HOME/.local/state}/xhisper/xhisper.log"
+      if [ -f "$_logfile" ]; then
+        cat "$_logfile"
       else
-        echo "No log file found at /tmp/xhisper.log" >&2
+        echo "No log file found at $_logfile" >&2
       fi
       exit 0
       ;;
@@ -59,8 +60,12 @@ else
   XHISPERTOOLD="xhispertoold"
 fi
 
-RECORDING="/tmp/xhisper.wav"
-LOGFILE="/tmp/xhisper.log"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/xhisper"
+mkdir -p "$STATE_DIR"
+
+RECORDING="$RUNTIME_DIR/xhisper.wav"
+LOGFILE="$STATE_DIR/xhisper.log"
 PROCESS_PATTERN="pw-record.*$RECORDING"
 
 # Default configuration
@@ -88,17 +93,37 @@ if [ -f "$CONFIG_FILE" ]; then
       non-ascii-default-delay) non_ascii_default_delay="$value" ;;
     esac
   done < "$CONFIG_FILE"
+
+  # Validate numeric config values
+  for _var in silence_threshold silence_percentage non_ascii_initial_delay non_ascii_default_delay; do
+    if ! [[ "${!_var}" =~ ^-?[0-9]*\.?[0-9]+$ ]]; then
+      echo "Warning: Invalid $_var in config, using default" >&2
+      case "$_var" in
+        silence_threshold) silence_threshold=-50 ;;
+        silence_percentage) silence_percentage=95 ;;
+        non_ascii_initial_delay) non_ascii_initial_delay=0.1 ;;
+        non_ascii_default_delay) non_ascii_default_delay=0.025 ;;
+      esac
+    fi
+  done
+fi
+
+# Restart daemon if binary was replaced (e.g., after recompilation)
+_pid=$(pgrep -x xhispertoold)
+if [ -n "$_pid" ] && readlink /proc/$_pid/exe 2>/dev/null | grep -q '(deleted)'; then
+    kill "$_pid" 2>/dev/null
+    sleep 0.5
 fi
 
 # Auto-start daemon if not running
 if ! pgrep -x xhispertoold > /dev/null; then
-    "$XHISPERTOOLD" 2>> /tmp/xhispertoold.log &
+    "$XHISPERTOOLD" 2>> "$STATE_DIR/xhispertoold.log" &
     sleep 1  # Give daemon time to start
 
     # Verify daemon started successfully
     if ! pgrep -x xhispertoold > /dev/null; then
         echo "Error: Failed to start xhispertoold daemon" >&2
-        echo "Check /tmp/xhispertoold.log for details" >&2
+        echo "Check $STATE_DIR/xhispertoold.log for details" >&2
         exit 1
     fi
 fi
@@ -124,6 +149,10 @@ else
     exit 1
 fi
 
+# Save clipboard content to restore after transcription
+SAVED_CLIPBOARD=$($CLIP_PASTE 2>/dev/null || true)
+trap 'echo -n "$SAVED_CLIPBOARD" | $CLIP_COPY 2>/dev/null' EXIT
+
 press_wrap_key() {
   if [ -n "$WRAP_KEY" ]; then
     "$XHISPERTOOL" "$WRAP_KEY"
@@ -133,23 +162,34 @@ press_wrap_key() {
 paste() {
   local text="$1"
   press_wrap_key
-  # Type character by character
-  # Use xhispertool type for ASCII (32-126), clipboard+paste for Unicode
-  for ((i=0; i<${#text}; i++)); do
-    local char="${text:$i:1}"
-    local ascii=$(printf '%d' "'$char")
 
-    if [[ $ascii -ge 32 && $ascii -le 126 ]]; then
-      # ASCII printable character - use direct key typing (faster)
-      "$XHISPERTOOL" type "$char"
-    else
-      # Unicode or special character - use clipboard
-      echo -n "$char" | $CLIP_COPY
-      "$XHISPERTOOL" paste
-      # On first character (more error-prone), sleep longer
-      [ "$i" -eq 0 ] && sleep "$non_ascii_initial_delay" || sleep "$non_ascii_default_delay"
+  # Fast path: all ASCII printable — single IPC call
+  if [[ "$text" =~ ^[\ -~]*$ ]]; then
+    "$XHISPERTOOL" string "$text"
+  else
+    # Mixed content: batch ASCII runs, clipboard for Unicode
+    local ascii_run=""
+    for ((i=0; i<${#text}; i++)); do
+      local char="${text:$i:1}"
+      local ascii=$(printf '%d' "'$char")
+
+      if [[ $ascii -ge 32 && $ascii -le 126 ]]; then
+        ascii_run+="$char"
+      else
+        if [ -n "$ascii_run" ]; then
+          "$XHISPERTOOL" string "$ascii_run"
+          ascii_run=""
+        fi
+        echo -n "$char" | $CLIP_COPY
+        "$XHISPERTOOL" paste
+        [ "$i" -eq 0 ] && sleep "$non_ascii_initial_delay" || sleep "$non_ascii_default_delay"
+      fi
+    done
+    if [ -n "$ascii_run" ]; then
+      "$XHISPERTOOL" string "$ascii_run"
     fi
-  done
+  fi
+
   press_wrap_key
 }
 
@@ -158,6 +198,21 @@ delete_n_chars() {
   for ((i=0; i<n; i++)); do
     "$XHISPERTOOL" backspace
   done
+}
+
+STATUS_TEXT=""
+MSG_RECORDING="(recording...)"
+
+show_status() {
+  STATUS_TEXT="$1"
+  paste "$STATUS_TEXT"
+}
+
+clear_status() {
+  if [ -n "$STATUS_TEXT" ]; then
+    delete_n_chars ${#STATUS_TEXT}
+    STATUS_TEXT=""
+  fi
 }
 
 get_duration() {
@@ -221,25 +276,26 @@ transcribe() {
 # Find recording process, if so then kill
 if pgrep -f "$PROCESS_PATTERN" > /dev/null; then
   pkill -f "$PROCESS_PATTERN"; sleep 0.2 # Buffer for flush
-  delete_n_chars 14 # "(recording...)"
+  STATUS_TEXT="$MSG_RECORDING"
+  clear_status
 
   # Check if recording is silent
   if is_silent "$RECORDING"; then
-    paste "(no sound detected)"
+    show_status "(no sound detected)"
     sleep 0.6
-    delete_n_chars 19 # "(no sound detected)"
+    clear_status
     rm -f "$RECORDING"
     exit 0
   fi
 
-  paste "(transcribing...)"
+  show_status "(transcribing...)"
   TRANSCRIPTION=$(transcribe "$RECORDING")
-  delete_n_chars 17 # "(transcribing...)"
+  clear_status
 
   if [ -z "$TRANSCRIPTION" ]; then
-    paste "(transcription failed)"
+    show_status "(transcription failed)"
     sleep 1
-    delete_n_chars 23 # "(transcription failed)"
+    clear_status
   else
     paste "$TRANSCRIPTION"
   fi
@@ -248,6 +304,6 @@ if pgrep -f "$PROCESS_PATTERN" > /dev/null; then
 else
   # No recording running, so start
   sleep 0.2
-  paste "(recording...)"
+  show_status "$MSG_RECORDING"
   pw-record --channels=1 --rate=16000 "$RECORDING"
 fi
